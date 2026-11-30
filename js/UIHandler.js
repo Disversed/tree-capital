@@ -8,6 +8,8 @@ window.UIHandler = {
         this.ageProgressBarEl = document.getElementById('age-progress-bar');
         this.shieldDurationBarEl = document.getElementById('shield-duration-bar');
         this.shieldDurationRemainCounterEl = document.getElementById('shield-duration-remain-counter');
+        this.shieldPausedIndicatorEl = document.getElementById('shield-paused-indicator');
+        this.shieldCumulationCounterEl = document.getElementById('shield-cumulation-counter');
         
 
         this.popupOverlay = document.getElementById('game-popup');
@@ -75,6 +77,24 @@ window.UIHandler = {
         }
     },
 
+    // Обновить счетчик накоплений щита НСЖ
+    updateShieldCumulationCounter(newValue = 0) {
+        if (newValue < 0) newValue = 0;
+        if (this.shieldCumulationCounterEl) {
+            this.shieldCumulationCounterEl.innerHTML = newValue;
+        }
+    },
+
+    // Индикация состояния щита НСЖ
+    toggleShieldPausedIndicator(isPaused = false) {
+        if (isPaused) {
+            this.shieldPausedIndicatorEl.classList.add('visible');
+        }
+        else {
+            this.shieldPausedIndicatorEl.classList.remove('visible');
+        }
+    },
+
     // Открыть попап
     showPopup(data) {
         if (!this.popupOverlay) return;
@@ -91,6 +111,59 @@ window.UIHandler = {
         // Основная иконка
         if (this.popupEventIcon) {
             this.popupEventIcon.innerHTML = data.eventIcon || '';
+        }
+
+        // Настройка ползунка (если передан data.slider)
+        const sliderContainer = document.getElementById('popup-slider-container');
+        const sliderInput = document.getElementById('popup-slider-input');
+        const sliderLabel = document.getElementById('popup-slider-label');
+        const sliderValueEl = document.getElementById('popup-slider-value');
+        const sliderMinEl = document.getElementById('popup-slider-min');
+        const sliderMaxEl = document.getElementById('popup-slider-max');
+
+        let currentSliderValue = null;
+
+        if (sliderContainer && sliderInput) {
+            if (data.slider) {
+                const {
+                    min = 1,
+                    max = 3,
+                    step = 1,
+                    value = min,
+                    label = 'Значение:',
+                    unit = '',
+                    formatValue = (v) => `${v}${unit}`
+                } = data.slider;
+
+                currentSliderValue = Number(value);
+                sliderContainer.style.display = '';
+
+                if (sliderLabel) sliderLabel.innerText = label;
+                if (sliderMinEl) sliderMinEl.innerText = formatValue(min);
+                if (sliderMaxEl) sliderMaxEl.innerText = formatValue(max);
+
+                sliderInput.min = min;
+                sliderInput.max = max;
+                sliderInput.step = step;
+                sliderInput.value = currentSliderValue;
+
+                if (sliderValueEl) {
+                    sliderValueEl.innerText = formatValue(currentSliderValue);
+                }
+
+                sliderInput.oninput = () => {
+                    currentSliderValue = Number(sliderInput.value);
+                    if (sliderValueEl) {
+                        sliderValueEl.innerText = formatValue(currentSliderValue);
+                    }
+                    if (typeof data.slider.onChange === 'function') {
+                        data.slider.onChange(currentSliderValue);
+                    }
+                };
+            } else {
+                sliderContainer.style.display = 'none';
+                sliderInput.oninput = null;
+            }
         }
 
         // Флаг для защиты от случайных кликов (изначально кнопки заблокированы)
@@ -120,7 +193,7 @@ window.UIHandler = {
                 clearTimeout(unlockTimeout);
 
                 if (data.primaryButtonIsActive) {
-                    data.onPrimaryClick();
+                    data.onPrimaryClick(currentSliderValue);
                     if (data.closeOnPrimary !== false) {
                         this.hidePopup();
                     }

@@ -107,13 +107,14 @@
         <!-- Полупопап для купола дерева -->
         <div class="shield-progress-info" id="shield-duration-popup">
             <h3 class="h3 blue-text center-align-text">
-                Щит НСЖ
+                Щит НСЖ <br><span class="shield-indicator" id="shield-paused-indicator">(защита приостановлена)</span>
             </h3>
             <div class="progress-bar">
                 <div class="progress-bar-value-line" id="shield-duration-bar"></div>
             </div>
             <p class="text blue-text center-align-text">
-                Лет действия осталось: <span id="shield-duration-remain-counter">0</span>
+                Лет действия осталось: <span id="shield-duration-remain-counter">0</span><br>
+                Накоплено яблок: <span id="shield-cumulation-counter">0</span>
             </p>
         </div>
 
@@ -158,6 +159,29 @@
                             Основной текст описания...
                         </p>
                     </div>
+                </div>
+
+                <!-- Блок выбора параметра ползунком (для настроек ДНПС / НСЖ) -->
+                <div class="popup-slider-container" id="popup-slider-container" style="display: none;">
+                    <input class="center-align-text"
+                        type="range"
+                        class="popup-slider-input"
+                        id="popup-slider-input"
+                        min="1"
+                        max="10"
+                        step="1"
+                        value="1"
+                    />
+
+                    <div class="popup-slider-header center-align-text">
+                        <!-- <span class="text gray-text" id="popup-slider-label">Размер взноса:</span> -->
+                        <h3 class="h3 blue-text" id="popup-slider-value">1%</h3>
+                    </div>
+
+                    <!-- <div class="popup-slider-bounds">
+                        <span class="gray-text" id="popup-slider-min">1%</span>
+                        <span class="gray-text" id="popup-slider-max">3%</span>
+                    </div> -->
                 </div>
 
                 <!-- Кнопки действий -->

@@ -169,7 +169,7 @@
 .shield-progress-info {
   position: absolute;
   z-index: -1;
-  translate: 0 150%;
+  translate: 0 90%;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -184,6 +184,12 @@
   z-index: 998;
   opacity: 1;
   visibility: visible;
+}
+.shield-progress-info .shield-indicator {
+  display: none;
+}
+.shield-progress-info .shield-indicator.visible {
+  display: inline;
 }
 .progress-bar {
   width: 233px;
@@ -294,6 +300,11 @@
 }
 .simple-green-button.disabled {
   filter: grayscale(1);
+}
+.popup-slider-container {
+  display: flex;
+  justify-content: center;
+  flex-direction: column;
 }
 
 /* доп для кнопок с иконками внутри */
