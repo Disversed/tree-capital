@@ -316,7 +316,7 @@
   outline: none;
   cursor: pointer;
   margin: 10px 0;
-  background: linear-gradient(#7eb316, #7eb316) no-repeat 0 0 / var(--val, 0%) 100%, #e3e6e8;
+  background: linear-gradient(#95C22A, #95C22A) no-repeat 0 0 / var(--val, 0%) 100%, #e3e6e8;
 }
 
 .popup-slider-input::-webkit-slider-thumb {
@@ -325,7 +325,7 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: #7eb316;
+  background: #95C22A;
   border: 4px solid #fff;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
@@ -335,7 +335,7 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: #7eb316;
+  background: #95C22A;
   border: 4px solid #fff;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
