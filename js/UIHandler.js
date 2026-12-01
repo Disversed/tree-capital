@@ -151,11 +151,22 @@ window.UIHandler = {
                     sliderValueEl.innerText = formatValue(currentSliderValue);
                 }
 
+                function updateProgress() {
+                    var range = max - min;
+                    var percent = 0;
+                    if (range > 0) {
+                        percent = ((currentSliderValue - min) / range) * 100;
+                    }
+                    sliderInput.style.setProperty('--val', percent + '%');
+                }
+                updateProgress();
+
                 sliderInput.oninput = () => {
                     currentSliderValue = Number(sliderInput.value);
                     if (sliderValueEl) {
                         sliderValueEl.innerText = formatValue(currentSliderValue);
                     }
+                    updateProgress();
                     if (typeof data.slider.onChange === 'function') {
                         data.slider.onChange(currentSliderValue);
                     }
