@@ -10,6 +10,7 @@
 .header-info-block {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
 }
 /* Весь блок число + линия прогресса*/
 .life-info {
@@ -34,25 +35,42 @@
 /* линия прогресса внутренняя заливка */
 .header-progress-bar-value-line {
   height: 100%;
-  width: 26%;
+  width: 0%;
   background: var(--stravita-green);
   border-radius: 0 3px 3px 0;
+  transition: width 0.05s linear;
 }
 /* блок с яблоками */
 .apple-info {
   display: flex;
   flex-direction: row;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--gap-4);
 }
-
+/* анимация счетчика */
+@keyframes pulseScale {
+    0% {
+        transform: scale(1);
+    }
+    50% {
+        transform: scale(1.1);
+    }
+    100% {
+        transform: scale(1);
+    }
+}
+.text-pulse {
+  animation: pulseScale 0.2s ease-in-out;
+  display: inline-block;
+}
 
 
 /* сама игра - пока заглушка */
 .canvas {
   height: 100%;
-  padding-inline: 25px;
+  overflow: hidden;
+  /* padding-inline: 25px; */
 }
 
 
@@ -90,6 +108,7 @@
 }
 /* недоступна */
 .round-footer-button:disabled {
+  background: var(--stravita-green);
   opacity: 0.5;
 }
 /* подложка под кнопки */
@@ -105,15 +124,72 @@
 
 
 
+/* Элементы обучения */
+/* затемнение фона */
+.hint-overlay {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* background: rgba(105, 117, 122, 0.6); */
+
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 35% 50px;
+
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0.3s ease, z-index 0.3s ease;
+}
+.hint-overlay.visible {
+  z-index: 999;
+  opacity: 1;
+  visibility: visible;
+}
+/* карточка подсказки */
+.hint-box {
+  background: var(--stravita-coolgray);
+  border: 2px solid var(--stravita-gray);
+  border-radius: 5px;
+  padding: 20px;
+}
+/* эффект подсветки целевого элемента */
+.spotlight-target {
+  position: relative;
+  z-index: 1000;
+  border-radius: 50%;
+}
+
+
 
 
 /* Полупопап для купола дерева */
 .shield-progress-info {
+  position: absolute;
+  z-index: -1;
+  translate: 0 90%;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--gap-8);
+
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0.3s ease, z-index 0.3s ease;
+}
+.shield-progress-info.visible {
+  z-index: 998;
+  opacity: 1;
+  visibility: visible;
+}
+.shield-progress-info .shield-indicator {
+  display: none;
+}
+.shield-progress-info .shield-indicator.visible {
+  display: inline;
 }
 .progress-bar {
   width: 233px;
@@ -122,10 +198,11 @@
   border-radius: 3px;
 }
 .progress-bar-value-line {
-  width: 97%;
+  width: 100%;
   height: 100%;
   background: var(--stravita-green);
   border-radius: 3px;
+  transition: width 0.1s linear;
 }
 
 
@@ -135,25 +212,33 @@
 /* затемнение фона */
 .popup-overlay {
   position: absolute;
-  z-index: 999;
+  z-index: -1;
   inset: 0;
   width: 100%;
   height: 100%;
   background: rgba(105, 117, 122, 0.34);
   backdrop-filter: blur(2px);
 
-  display: none;
-}
-/* состояние - попап открыт */
-.popup-overlay.is-open {
   display: flex;
   justify-content: center;
   align-items: center;
   padding: 25px;
+
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0.3s ease, z-index 0.3s ease;
+}
+/* состояние - попап скрыт */
+.popup-overlay.visible {
+  z-index: 999;
+  opacity: 1;
+  visibility: visible;
 }
 /* само окно попапа */
 .popup-container {
   width: 100%;
+  max-height: calc(100dvh - 50px);
+  overflow-y: auto;
   background: var(--white);
   padding: 32px;
   border-radius: 5px;
@@ -179,6 +264,11 @@
   flex-direction: column;
   gap: var(--gap-16);
   align-items: center;
+}
+/* основная иконка попапа */
+.popup-content .icon svg {
+  width: 96px;
+  height: 96px;
 }
 /* текст в попапе */
 .popup-text-container {
@@ -210,6 +300,48 @@
   color: var(--white);
   border-radius: 5px;
 }
+.simple-green-button.disabled {
+  filter: grayscale(1);
+}
+.popup-slider-container {
+  display: flex;
+  justify-content: center;
+  flex-direction: column;
+  margin-top: 15px;
+}
+.popup-slider-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  border-radius: 4px;
+  outline: none;
+  cursor: pointer;
+  margin: 10px 0;
+  background: linear-gradient(#95C22A, #95C22A) no-repeat 0 0 / var(--val, 0%) 100%, #e3e6e8;
+}
+
+.popup-slider-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #95C22A;
+  border: 4px solid #fff;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.popup-slider-input::-moz-range-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #95C22A;
+  border: 4px solid #fff;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
 
 /* доп для кнопок с иконками внутри */
 .icon-button {
@@ -221,6 +353,12 @@
 /* текст в кнопках с иконками */
 .icon-button span {
   text-wrap: nowrap;
+}
+/* иконка в кнопках с иконками */
+.icon-button svg {
+  vertical-align: sub;
+  height: 20px;
+  width: 20px;
 }
 
 
@@ -385,3 +523,126 @@
   }
 }
 
+
+
+ /* Финальный экран */
+/* перекрывает всю игру, скроллится, если контент не помещается */
+.result-screen {
+    position: absolute;
+    inset: 0;
+    z-index: 100;
+    background: var(--white);
+    overflow-y: auto;
+    padding: 32px 24px;
+    display: none;
+}
+/* состояние - экран показан */
+.result-screen.is-open {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-16);
+}
+.result-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-16);
+}
+/* место под фото. Если фото не задано - серая заглушка */
+.result-photo {
+    width: 100%;
+    text-align: center;
+    vertical-align: middle;
+    flex-shrink: 0;
+    margin: var(--gap-16) 0;
+}
+/* карточка с накоплениями */
+.result-savings {
+    background: var(--stravita-coolgray);
+    border-radius: 5px;
+    padding: 24px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--gap-8);
+}
+.result-savings-value {
+    display: flex;
+    align-items: center;
+    gap: var(--gap-8);
+    font: 700 44px/normal var(--PTSans-font);
+    color: var(--stravita-blue);
+}
+.result-share {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: var(--gap-16);
+}
+/* синяя кнопка на всю ширину */
+.blue-button {
+    width: 100%;
+    padding: 12px 16px;
+    background: var(--stravita-blue);
+    border: 2px solid var(--stravita-blue);
+    color: var(--white);
+    border-radius: 5px;
+}
+.blue-button:active {
+    background: var(--white);
+    color: var(--stravita-blue);
+}
+/* список ссылок */
+.result-links {
+    display: flex;
+    flex-direction: column;
+    margin-top: var(--gap-8);
+}
+.result-link {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 0;
+    color: var(--stravita-blue);
+    text-decoration: none;
+    border-bottom: 1px solid var(--stravita-lightgray);
+}
+/* стрелочка › */
+.result-link::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-top: 2px solid var(--stravita-blue);
+    border-right: 2px solid var(--stravita-blue);
+    transform: rotate(45deg);
+    margin-right: 4px;
+}
+
+/* Попап «Поделиться результатом» */
+.share-text {
+    white-space: pre-line; /* перенос строки из SHARE_CONFIG.text */
+}
+.share-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-16);
+    margin-top: var(--gap-16);
+}
+/* кнопки-ссылки соцсетей: стиль берём у .simple-green-button из игры */
+.share-buttons a {
+    width: 100%;
+    text-align: center;
+    text-decoration: none;
+}
+/* кнопка «Вернуться к итогам» */
+.blue-border-button {
+    width: 100%;
+    padding: 10px 40px;
+    background: var(--white);
+    border: 2px solid var(--stravita-blue);
+    color: var(--stravita-blue);
+    border-radius: 5px;
+}
+/* кнопки внутри попапа шеринга не должны переноситься на узком экране */
+.share-buttons .blue-border-button {
+    padding-inline: 16px;
+    white-space: nowrap;
+}
