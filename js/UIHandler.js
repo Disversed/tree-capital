@@ -36,6 +36,8 @@ window.UIHandler = {
 
 
         this.popupShieldDuration = document.getElementById('shield-duration-popup');
+
+        this.popupQueue = [];
     },
 
     // Обновление кол-ва яблок / игрового счета
@@ -95,10 +97,24 @@ window.UIHandler = {
         }
     },
 
+    // Очередь попапов: события не должны перекрывать друг друга
+    popupQueue: [],
+
     // Открыть попап
     showPopup(data) {
-        if (!this.popupOverlay) return;
+        if (!this.popupOverlay || !data) return;
 
+        if (!this.popupOverlay.classList.contains('visible')) {
+            this._renderPopup(data);
+            return;
+        }
+
+        // Если попап уже открыт — покажем следующий после его закрытия
+        this.popupQueue.push(data);
+    },
+
+    // Отрисовать попап
+    _renderPopup(data) {
         this.scene.pauseGame();
 
         // Текст попапа
@@ -194,6 +210,7 @@ window.UIHandler = {
         }
 
         if (this.popupPrimaryBtn && data.onPrimaryClick) {
+            this.popupPrimaryBtn.style.display = '';
             if (this.popupPrimaryBtnText) {
                 this.popupPrimaryBtnText.innerText = data.primaryButtonText || 'Ок';
             }
@@ -203,7 +220,8 @@ window.UIHandler = {
                 if (!isPopupInteractive) return;
                 clearTimeout(unlockTimeout);
 
-                if (data.primaryButtonIsActive) {
+                // Проверяем актуальное состояние кнопки: ползунок мог изменить доступность
+                if (!this.popupPrimaryBtn.classList.contains('disabled')) {
                     data.onPrimaryClick(currentSliderValue);
                     if (data.closeOnPrimary !== false) {
                         this.hidePopup();
@@ -223,6 +241,7 @@ window.UIHandler = {
         // Настройка второстепенной кнопки
         if (this.popupSecondaryBtn) {
             if (data.secondaryButtonText) {
+                this.popupSecondaryBtn.style.display = '';
                 this.popupSecondaryBtn.innerText = data.secondaryButtonText;
                 this.popupSecondaryBtn.onclick = () => {
                     if (!isPopupInteractive) return;
@@ -241,9 +260,21 @@ window.UIHandler = {
 
     // Скрыть попап
     hidePopup() {
-        if (this.popupOverlay) {
-            this.popupOverlay.classList.remove('visible');
+        if (!this.popupOverlay || !this.popupOverlay.classList.contains('visible')) {
+            return;
+        }
 
+        this.popupOverlay.classList.remove('visible');
+
+        // Если в очереди есть ещё события — показываем следующее, игру не возобновляем
+        if (this.popupQueue.length > 0) {
+            const nextPopup = this.popupQueue.shift();
+            this._renderPopup(nextPopup);
+            return;
+        }
+
+        // После завершения игры сцену не возобновляем
+        if (this.scene && !this.scene.isGameOver) {
             this.scene.resumeGame();
         }
     },
@@ -300,14 +331,34 @@ window.UIHandler = {
     enabledNetworks: ['tg', 'vk'],
     currentApples: 0, // Храним текущие яблоки прямо в объекте, чтобы не терять видимость
 
+    // Картинка для нативного шеринга (готовится заранее на финальном экране)
+    shareImageBlob: null,
+    shareImageFile: null,
+    shareImagePreparing: null,
+    shareImageApples: null,
+
+    // Соответствие текстур дерева и SVG-файлов для открытки
+    treeAssetByKey: {
+        'weak-sapling': './assets/tree-sprites/weak-sapling.svg',
+        'growing-sapling-1': './assets/tree-sprites/growing-sapling-1.svg',
+        'growing-sapling-2': './assets/tree-sprites/growing-sapling-2.svg',
+        'strong-tree': './assets/tree-sprites/strong-tree.svg',
+    },
+
     // Показать финальный экран
     showResultScreen(applesCount) {
         this.currentApples = applesCount; // Сохраняем для использования в других методах
+
+        // Ссылка на текущую страницу игры (актуально и при встраивании через iframe)
+        if (window.location && /^https?:$/.test(window.location.protocol)) {
+            this.shareConfig.url = window.location.href.split('#')[0];
+        }
+
         const resultScreen = document.getElementById('result-screen');
         const sharePopup = document.getElementById('share-popup');
         const shareButtonsContainer = document.getElementById('share-buttons');
         
-        document.getElementById('result-apples').textContent = applesCount;
+        document.getElementById('result-apples').textContent = Number(applesCount).toLocaleString('ru-RU');
         
         if (this.shareConfig.photoUrl) {
             document.getElementById('result-photo').style.backgroundImage = `url("${this.shareConfig.photoUrl}")`;
@@ -337,15 +388,33 @@ window.UIHandler = {
 
         const openShareBtn = document.getElementById('open-share-button');
         openShareBtn.onclick = () => {
-            const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-            
-            // Проверяем нативку
+            const isMobile = /Android|iPhone|iPad|iPod|Macintosh/i.test(navigator.userAgent) &&
+                (navigator.maxTouchPoints > 0 || !/Macintosh/i.test(navigator.userAgent));
+
+            // На мобильных пробуем нативный share с картинкой, на ПК — попап
             if (isMobile && navigator.share) {
-                this.shareResultAsImage(); // Вызываем через this, чтобы метод нашлся
+                this.shareResultAsImage();
             } else {
                 sharePopup.classList.add('visible');
             }
         };
+
+        const downloadBtn = document.getElementById('download-share-image-button');
+        if (downloadBtn) {
+            downloadBtn.onclick = async () => {
+                let blob = this.shareImageBlob;
+                if (!blob) {
+                    try {
+                        blob = await this.createShareImageBlob(this.currentApples);
+                    } catch (e) {
+                        blob = null;
+                    }
+                }
+                if (blob) {
+                    this.downloadBlobAsFile(blob, 'stravita-result.jpg');
+                }
+            };
+        }
 
         const closeShare = () => sharePopup.classList.remove('visible');
         document.getElementById('close-share-button').onclick = closeShare;
@@ -353,73 +422,328 @@ window.UIHandler = {
 
         // Открываем финальный экран
         resultScreen.classList.add('is-open');
+
+        // Заранее готовим открытку с деревом, чтобы share на мобильных
+        // вызывался сразу по клику (важно для iOS/Android)
+        const schedule = window.requestAnimationFrame || ((cb) => setTimeout(cb, 0));
+        schedule(() => this.prepareShareImage(applesCount));
     },
 
-    // Функция нативного шеринга картинки (Способ 2)
+    // Загрузка SVG/PNG в Image (для отрисовки на открытке)
+    loadImage(src) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error(`Не удалось загрузить ${src}`));
+            img.src = src;
+        });
+    },
+
+    // Скруглённый прямоугольник на canvas
+    roundRect(ctx, x, y, width, height, radius) {
+        const r = Math.min(radius, width / 2, height / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + width, y, x + width, y + height, r);
+        ctx.arcTo(x + width, y + height, x, y + height, r);
+        ctx.arcTo(x, y + height, x, y, r);
+        ctx.arcTo(x, y, x + width, y, r);
+        ctx.closePath();
+    },
+
+    // Собираем открытку 1080×1080: дерево игрока + результат + брендирование
+    async createShareImageBlob(applesCount) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1080;
+        canvas.height = 1080;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+            return null;
+        }
+
+        const navy = '#0057A3';
+        const green = '#95BF0B';
+        const darkText = '#3B3B3B';
+
+        // Фон и верхняя фирменная полоса
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const topGradient = ctx.createLinearGradient(0, 0, canvas.width, 0);
+        topGradient.addColorStop(0, navy);
+        topGradient.addColorStop(1, green);
+        ctx.fillStyle = topGradient;
+        ctx.fillRect(0, 0, canvas.width, 16);
+
+        // Заголовки
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+
+        ctx.fillStyle = navy;
+        ctx.font = 'bold 54px "PT Sans", Arial, sans-serif';
+        ctx.fillText('Моё будущее принесло плоды!', 540, 108);
+
+        ctx.fillStyle = darkText;
+        ctx.font = '33px "PT Sans", Arial, sans-serif';
+        ctx.fillText('Мой результат в игре «Стравита»', 540, 162);
+
+        // Панель под дерево
+        const panel = { x: 150, y: 205, width: 780, height: 560 };
+        ctx.fillStyle = '#F3F8E6';
+        this.roundRect(ctx, panel.x, panel.y, panel.width, panel.height, 36);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(149, 191, 11, 0.35)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Текущая стадия дерева игрока
+        const scene = window.game && window.game.scene.getScene('MainScene');
+        const treeKey = scene && scene.tree ? scene.tree.texture.key : 'strong-tree';
+        const treeSrc = this.treeAssetByKey[treeKey] || this.treeAssetByKey['strong-tree'];
+
+        const [treeImg, groundImg, appleImg, logoImg] = await Promise.all([
+            this.loadImage(treeSrc).catch(() => null),
+            this.loadImage('./assets/tree-sprites/ground.svg').catch(() => null),
+            this.loadImage('./assets/hud-icons/apple.svg').catch(() => null),
+            this.loadImage('./assets/logo/STRAVITA_Logo_CMYK_horizontal.svg').catch(() => null),
+        ]);
+
+        // Дерево и земля рисуются с общим масштабом, чтобы сохранить пропорции
+        if (treeImg || groundImg) {
+            const box = {
+                x: panel.x + 70,
+                y: panel.y + 20,
+                width: panel.width - 140,
+                height: panel.height - 40,
+            };
+            const baseWidth = (groundImg && groundImg.naturalWidth) || (treeImg && treeImg.naturalWidth) || 388;
+            const baseHeight = (groundImg && groundImg.naturalHeight) || (treeImg && treeImg.naturalHeight) || 458;
+            const scale = Math.min(box.width / baseWidth, box.height / baseHeight);
+            const baseX = box.x + (box.width - baseWidth * scale) / 2;
+            const baseY = box.y + (box.height - baseHeight * scale);
+
+            if (groundImg) {
+                ctx.drawImage(
+                    groundImg,
+                    baseX,
+                    baseY,
+                    groundImg.naturalWidth * scale,
+                    groundImg.naturalHeight * scale
+                );
+            }
+
+            if (treeImg) {
+                const treeWidth = treeImg.naturalWidth * scale;
+                const treeHeight = treeImg.naturalHeight * scale;
+                const treeX = baseX + (baseWidth * scale - treeWidth) / 2;
+                ctx.drawImage(treeImg, treeX, baseY, treeWidth, treeHeight);
+            }
+        }
+
+        // Результат
+        ctx.textAlign = 'center';
+        ctx.fillStyle = darkText;
+        ctx.font = '34px "PT Sans", Arial, sans-serif';
+        ctx.fillText('Накоплено яблок', 540, 828);
+
+        const scoreText = Number(applesCount).toLocaleString('ru-RU');
+        ctx.font = 'bold 96px "PT Sans", Arial, sans-serif';
+        const scoreWidth = ctx.measureText(scoreText).width;
+        const iconSize = 72;
+        const iconGap = 20;
+        const totalWidth = (appleImg ? iconSize + iconGap : 0) + scoreWidth;
+        let scoreX = 540 - totalWidth / 2;
+
+        if (appleImg) {
+            ctx.drawImage(appleImg, scoreX, 852, iconSize, iconSize);
+            scoreX += iconSize + iconGap;
+        }
+
+        ctx.fillStyle = navy;
+        ctx.textAlign = 'left';
+        ctx.fillText(scoreText, scoreX, 932);
+        ctx.textAlign = 'center';
+
+        // Логотип и адрес сайта
+        if (logoImg) {
+            const logoWidth = 320;
+            const logoHeight = logoWidth * (logoImg.naturalHeight / logoImg.naturalWidth);
+            ctx.drawImage(logoImg, (canvas.width - logoWidth) / 2, 968, logoWidth, logoHeight);
+        } else {
+            ctx.fillStyle = navy;
+            ctx.font = 'bold 42px "PT Sans", Arial, sans-serif';
+            ctx.fillText('СТРАВИТА', 540, 1014);
+        }
+
+        ctx.fillStyle = navy;
+        ctx.font = '24px "PT Sans", Arial, sans-serif';
+        ctx.fillText('stravita.by', 540, 1062);
+
+        return new Promise((resolve) => {
+            canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92);
+        });
+    },
+
+    // Готовим картинку заранее, чтобы нативный share сработал сразу по клику
+    prepareShareImage(applesCount) {
+        if (this.shareImageApples === applesCount &&
+            (this.shareImageFile || this.shareImagePreparing)) {
+            return this.shareImagePreparing;
+        }
+
+        this.shareImageApples = applesCount;
+        this.shareImageBlob = null;
+        this.shareImageFile = null;
+
+        this.shareImagePreparing = (async () => {
+            try {
+                if (document.fonts && document.fonts.ready) {
+                    try {
+                        await document.fonts.ready;
+                    } catch (e) {
+                        // не критично: используем fallback-шрифт
+                    }
+                }
+
+                const blob = await this.createShareImageBlob(applesCount);
+                if (blob) {
+                    this.shareImageBlob = blob;
+                    if (typeof File !== 'undefined') {
+                        this.shareImageFile = new File(
+                            [blob],
+                            'stravita-result.jpg',
+                            { type: blob.type || 'image/jpeg' }
+                        );
+                    }
+                }
+                return blob;
+            } catch (error) {
+                console.warn('Не удалось подготовить картинку для шеринга:', error);
+                return null;
+            } finally {
+                this.shareImagePreparing = null;
+            }
+        })();
+
+        return this.shareImagePreparing;
+    },
+
+    // Нативный шеринг: картинка + текст со ссылкой
     async shareResultAsImage() {
         const sharePopup = document.getElementById('share-popup');
+        const postText = this.shareConfig.text.replace(
+            '{apples}',
+            this.currentApples.toLocaleString('ru-RU')
+        );
+        const textWithUrl = `${postText}\n${this.shareConfig.url}`;
 
         if (!navigator.share) {
-            alert('Ваш браузер не поддерживает прямую отправку файлов.');
-            sharePopup.classList.add('visible');
+            if (sharePopup) sharePopup.classList.add('visible');
             return;
         }
 
         try {
-            // Создаем временный холст для генерации открытки
-            const canvas = document.createElement('canvas');
-            canvas.width = 1080;
-            canvas.height = 1080;
-            const ctx = canvas.getContext('2d');
+            // Берём заранее подготовленный файл, чтобы не терять user gesture на iOS
+            let file = this.shareImageFile;
+            if (!file && this.shareImagePreparing) {
+                try {
+                    await this.shareImagePreparing;
+                } catch (e) {
+                    // продолжаем без картинки
+                }
+                file = this.shareImageFile;
+            }
 
-            // Заливаем фон
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            if (!file) {
+                const blob = await this.createShareImageBlob(this.currentApples);
+                if (blob) {
+                    this.shareImageBlob = blob;
+                    this.shareImageApples = this.currentApples;
+                    if (typeof File !== 'undefined') {
+                        file = new File(
+                            [blob],
+                            'stravita-result.jpg',
+                            { type: blob.type || 'image/jpeg' }
+                        );
+                        this.shareImageFile = file;
+                    }
+                }
+            }
 
-            // Рисуем текст
-            ctx.fillStyle = '#0057a3';
-            ctx.font = 'bold 60px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText('Мой результат в Stravita!', canvas.width / 2, 150);
+            let canShareFiles = false;
+            if (file) {
+                if (typeof navigator.canShare === 'function') {
+                    try {
+                        canShareFiles = navigator.canShare({ files: [file] });
+                    } catch (e) {
+                        canShareFiles = false;
+                    }
+                } else {
+                    canShareFiles = true;
+                }
+            }
 
-            ctx.font = '50px sans-serif';
-            ctx.fillText(`Накоплено яблок: ${this.currentApples}`, canvas.width / 2, 250);
-
-            // Превращаем холст в файл (Blob)
-            canvas.toBlob(async (blob) => {
-                if (!blob) return;
-                
-                const file = new File([blob], 'stravita-result.png', { type: 'image/png' });
-                const shareData = {
-                    title: 'Stravita Game',
-                    text: `Мой урожай — ${this.currentApples} яблок! А сколько накопите вы?`,
-                    files: [file]
+            if (canShareFiles) {
+                const fileShareData = {
+                    files: [file],
+                    title: this.shareConfig.title,
+                    text: textWithUrl,
                 };
 
+                // Некоторые платформы поддерживают и файл, и отдельный url
                 try {
-                    if (navigator.canShare && navigator.canShare(shareData)) {
-                        await navigator.share(shareData);
-                    } else {
-                        this.downloadBlobAsFile(blob, 'stravita-result.png');
+                    const withUrl = {
+                        files: [file],
+                        title: this.shareConfig.title,
+                        text: textWithUrl,
+                        url: this.shareConfig.url,
+                    };
+                    if (typeof navigator.canShare === 'function' && navigator.canShare(withUrl)) {
+                        fileShareData.url = this.shareConfig.url;
                     }
-                } catch (err) {
-                    console.log('Шеринг отменен или не удался', err);
+                } catch (e) {
+                    // оставляем url только в тексте
                 }
-            }, 'image/png');
 
+                try {
+                    await navigator.share(fileShareData);
+                    return;
+                } catch (error) {
+                    if (error && error.name === 'AbortError') {
+                        return;
+                    }
+                    console.warn('Не удалось отправить картинку, пробуем только текст:', error);
+                }
+            }
+
+            // Fallback: текст + ссылка без файла
+            await navigator.share({
+                title: this.shareConfig.title,
+                text: textWithUrl,
+                url: this.shareConfig.url,
+            });
         } catch (error) {
-            console.error('Ошибка при создании картинки для шеринга:', error);
-            sharePopup.classList.add('visible');
+            if (error && error.name === 'AbortError') {
+                return;
+            }
+            console.error('Ошибка нативного шеринга:', error);
+            if (sharePopup) {
+                sharePopup.classList.add('visible');
+            }
         }
     },
 
-    // Вспомогательная функция для скачивания файла на ПК
+    // Вспомогательная функция для скачивания файла
     downloadBlobAsFile(blob, filename) {
+        const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
+        link.href = url;
         link.download = filename;
+        document.body.appendChild(link);
         link.click();
-        URL.revokeObjectURL(link.href);
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
 };

@@ -237,6 +237,8 @@
 /* само окно попапа */
 .popup-container {
   width: 100%;
+  max-height: calc(100dvh - 50px);
+  overflow-y: auto;
   background: var(--white);
   padding: 32px;
   border-radius: 5px;
@@ -638,4 +640,9 @@
     border: 2px solid var(--stravita-blue);
     color: var(--stravita-blue);
     border-radius: 5px;
+}
+/* кнопки внутри попапа шеринга не должны переноситься на узком экране */
+.share-buttons .blue-border-button {
+    padding-inline: 16px;
+    white-space: nowrap;
 }

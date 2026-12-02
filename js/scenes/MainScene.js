@@ -11,7 +11,12 @@ class MainScene extends Phaser.Scene {
         }
 
         // Начальное игровое состояние
-        this.updateDelay = 10;  // Промежуток времени (мс)
+        this.updateDelay = 50;  // Промежуток времени (мс)
+        this.ageTimer = null; // Таймер автоматического взросления
+        this.isGameOver = false; // Защита от повторного завершения игры
+
+        // Сохранение прогресса (только LocalStorage, без сервера)
+        this.saveKey = 'stravita_game_save_v1';
 
         this.apples = 0; // Cчет игрока (кол-во яблок)
         this.ageMin = 18; // Уровень (возраст) в начале игры 
@@ -19,8 +24,10 @@ class MainScene extends Phaser.Scene {
         this.ageMax = 60; // Уровень (возраст) окончания игры
         this.ageLevelProgress = 0.0; // Прогресс уровня (от 0.0 до 100.0). После перехода на новый уровень сбрасывается на 0.0
         this.ageLevelGainOnTap = 30.0; // Увеличение прогресса уровня за клик по дереву
-        this.ageLevelGainOnDelay = 0.1; // Автоматическое увеличение прогресса уровня за промежуток времени
+        this.ageLevelGainOnDelay = 0.5; // Автоматическое увеличение прогресса уровня за промежуток времени
         this.isTreeActive = false; // Состояние роста дерева ДНПС 
+        this.isTreePaused = false; // Взносы по ДНПС приостановлены игроком
+        this.treePausedAtAge = null; // Возраст, в котором приостановлены взносы ДНПС
         this.isShieldActive = false; // Состояние щита НСЖ
         this.isShieldPaused = false; // Состояние приостановки щита НСЖ
         this.shieldDurationProgress = 100.0 // Прогресс оставшегося действия щита НСЖ (от 100.0 до 0.0)
@@ -41,15 +48,18 @@ class MainScene extends Phaser.Scene {
         this.treeFertilizingCostPerLevel = 50;
         this.ageTreeActivation = 0;
         this.dnpsContributionCount = 0;
-        this.dnpsAccumulatedApples = 0; // Накоплено через программу ДНПС
+        this.dnpsContributedApples = 0; // Сумма личных взносов по ДНПС
+        this.dnpsAccumulatedApples = 0; // Накоплено через программу ДНПС (с процентами)
         this.dnpsMinPercent = 1;
         this.dnpsMaxPercent = 10;
+        this.dnpsContributionPercent = this.dnpsMinPercent;
+        this.dnpsInterestRate = 0.10; // Годовая доходность ДНПС (сложный процент)
 
         // Хар-ки улучшений дохода
         this.incomeLevel = 1;
         this.incomeLevelUpCost = 200; // Кол-во яблок, необходимое для улучшения дохода
         this.ageLevelUpBonusApples = 100; // Кол-во яблок, получаемое игроком за новый уровень
-        this.applesGainOnTap = 0; // Кол-во яблок, получаемое игроком за клик по дереву
+        this.applesGainOnTap = 2; // Кол-во яблок, получаемое игроком за клик по дереву
 
         // Хар-ки улучшений щита НСЖ
         this.shieldLevel = 1;
@@ -65,6 +75,10 @@ class MainScene extends Phaser.Scene {
         this.shieldMinCost = 10; // Мин. взнос на щит НСЖ
         this.shieldMaxCost = 500; // Макс. взнос на щит НСЖ
 
+        // Итоговые выплаты по программам (для финального экрана)
+        this.finalShieldPayout = 0;
+        this.finalDnpsPayout = 0;
+
         // Настройки событий нажатия кнопок улучшений
         if (this.btnApple) {
             this.btnApple.addEventListener('click', () => {
@@ -78,8 +92,10 @@ class MainScene extends Phaser.Scene {
 
         if (this.btnShield) {
             this.btnShield.addEventListener('click', () => {
-                if (this.isShieldActive)
-                    this.showShieldUpgradePopup()
+                if (this.isShieldActive && this.isShieldPaused)
+                    this.showShieldResumePopup();
+                else if (this.isShieldActive)
+                    this.showShieldUpgradePopup();
                 else
                     this.showShieldActivationPopup();
             });
@@ -168,8 +184,11 @@ class MainScene extends Phaser.Scene {
         this.treeContainer.setInteractive();
         this.treeContainer.on('pointerdown', this.onTreeClicked, this);
 
+        // Объекты, которые нужно временно отключать на время попапов
+        this.interactiveObjects = [this.treeContainer];
+
         // Постепенное автоматическое накопление уровня
-        this.time.addEvent({
+        this.ageTimer = this.time.addEvent({
             delay: this.updateDelay,
             callback: () => {
                 this.addAgeLevelProgress(this.ageLevelGainOnDelay);
@@ -184,14 +203,21 @@ class MainScene extends Phaser.Scene {
         }
 
         this.updateAge(this.age);
-                
-        this.showWelcomePopup();
+
+        const savedGame = this.loadSavedGame();
+        if (savedGame) {
+            // Восстанавливаем прогресс и предлагаем продолжить
+            this.applySaveData(savedGame);
+            this.showContinuePopup(savedGame);
+        } else {
+            this.showWelcomePopup();
+        }
     }
 
     pauseGame() {
         this.scene.pause();
 
-        this.children.list.forEach(child => {
+        (this.interactiveObjects || []).forEach(child => {
             if (child.input) {
                 child.disableInteractive();
             }
@@ -199,33 +225,286 @@ class MainScene extends Phaser.Scene {
     }
 
     resumeGame() {
+        if (this.isGameOver) {
+            return;
+        }
+
         this.scene.resume();
 
-        this.children.list.forEach(child => {
+        (this.interactiveObjects || []).forEach(child => {
             if (child.setInteractive) {
                 child.setInteractive();
             }
         });
     }
 
+    // --- Сохранение прогресса в LocalStorage (по требованиям ТЗ) ---
+
+    getSaveData() {
+        return {
+            version: 1,
+            savedAt: Date.now(),
+            age: this.age,
+            apples: this.apples,
+            ageLevelProgress: this.ageLevelProgress,
+            isTreeActive: this.isTreeActive,
+            isTreePaused: this.isTreePaused,
+            treePausedAtAge: this.treePausedAtAge,
+            ageTreeActivation: this.ageTreeActivation,
+            dnpsContributionCount: this.dnpsContributionCount,
+            dnpsContributedApples: this.dnpsContributedApples,
+            dnpsAccumulatedApples: this.dnpsAccumulatedApples,
+            dnpsContributionPercent: this.dnpsContributionPercent,
+            treeFertilizingCostPerLevel: this.treeFertilizingCostPerLevel,
+            isShieldActive: this.isShieldActive,
+            isShieldPaused: this.isShieldPaused,
+            shieldDurationCurrent: this.shieldDurationCurrent,
+            shieldDurationProgress: this.shieldDurationProgress,
+            shieldCumulativeBonusApples: this.shieldCumulativeBonusApples,
+            shieldInterestApples: this.shieldInterestApples,
+            shieldCostPerLevel: this.shieldCostPerLevel,
+            taxEventsRemained: this.taxEventsRemained,
+            crisisEventsRemained: this.crisisEventsRemained,
+            inflationEventsRemained: this.inflationEventsRemained,
+        };
+    }
+
+    saveGame() {
+        if (this.isGameOver) {
+            return;
+        }
+        try {
+            localStorage.setItem(this.saveKey, JSON.stringify(this.getSaveData()));
+        } catch (e) {
+            // LocalStorage может быть недоступен (приватный режим, ограничения iframe)
+        }
+    }
+
+    loadSavedGame() {
+        try {
+            const raw = localStorage.getItem(this.saveKey);
+            if (!raw) {
+                return null;
+            }
+            const data = JSON.parse(raw);
+            if (!data || data.version !== 1) {
+                return null;
+            }
+            if (typeof data.age !== 'number' || data.age < this.ageMin || data.age >= this.ageMax) {
+                return null;
+            }
+            return data;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    clearSavedGame() {
+        try {
+            localStorage.removeItem(this.saveKey);
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    applySaveData(data) {
+        this.isGameOver = false;
+        const clamp = Phaser.Math.Clamp;
+        const num = (value, fallback) => {
+            const parsed = Number(value);
+            return Number.isFinite(parsed) ? parsed : fallback;
+        };
+
+        this.age = clamp(Math.round(num(data.age, this.ageMin)), this.ageMin, this.ageMax - 1);
+        this.apples = Math.max(0, Math.round(num(data.apples, 0)));
+        this.ageLevelProgress = clamp(num(data.ageLevelProgress, 0), 0, 99.999);
+
+        this.isTreeActive = !!data.isTreeActive;
+        this.isTreePaused = this.isTreeActive && !!data.isTreePaused;
+        this.treePausedAtAge = this.isTreePaused
+            ? Math.round(num(data.treePausedAtAge, this.age))
+            : null;
+        this.ageTreeActivation = Math.round(num(data.ageTreeActivation, this.age));
+        this.dnpsContributionCount = Math.max(0, Math.round(num(data.dnpsContributionCount, 0)));
+        this.dnpsContributedApples = Math.max(0, Math.round(num(data.dnpsContributedApples, 0)));
+        this.dnpsAccumulatedApples = Math.max(0, Math.round(num(data.dnpsAccumulatedApples, 0)));
+        this.dnpsContributionPercent = clamp(
+            Math.round(num(data.dnpsContributionPercent, this.dnpsMinPercent)),
+            this.dnpsMinPercent,
+            this.dnpsMaxPercent
+        );
+        this.treeFertilizingCostPerLevel = Math.max(
+            1,
+            Math.round(num(data.treeFertilizingCostPerLevel, this.treeFertilizingCostPerLevel))
+        );
+
+        this.isShieldActive = !!data.isShieldActive;
+        this.isShieldPaused = this.isShieldActive && !!data.isShieldPaused;
+        this.shieldDurationCurrent = clamp(
+            Math.round(num(data.shieldDurationCurrent, this.shieldDuration)),
+            0,
+            this.shieldDuration
+        );
+        this.shieldDurationProgress = clamp(
+            num(data.shieldDurationProgress, 100),
+            0,
+            100
+        );
+        this.shieldCumulativeBonusApples = Math.max(0, Math.round(num(data.shieldCumulativeBonusApples, 0)));
+        this.shieldInterestApples = Math.max(0, Math.round(num(data.shieldInterestApples, 0)));
+        this.shieldCostPerLevel = clamp(
+            Math.round(num(data.shieldCostPerLevel, 200)),
+            this.shieldMinCost,
+            this.shieldMaxCost
+        );
+
+        this.taxEventsRemained = Math.max(0, Math.round(num(data.taxEventsRemained, 1)));
+        this.crisisEventsRemained = Math.max(0, Math.round(num(data.crisisEventsRemained, 1)));
+        this.inflationEventsRemained = Math.max(0, Math.round(num(data.inflationEventsRemained, 1)));
+
+        // Обновляем интерфейс под восстановленное состояние
+        this.updateAge(this.age);
+        this.uiHandler.updateApplesCount(this.apples);
+        if (this.counterApples) {
+            this.counterApples.innerText = this.apples;
+        }
+        this.uiHandler.updatePlayerAgeBar(this.ageLevelProgress);
+
+        this.setAppleButtonAvailablility(this.age >= 23);
+        this.setShieldButtonAvailablility(this.age >= 25);
+
+        this.updateTreeTexture();
+        if (this.tree) {
+            this.tree.setAlpha(this.isTreePaused ? 0.5 : 1);
+        }
+
+        if (this.isShieldActive) {
+            this.shield.visible = true;
+            this.uiHandler.updateShieldDurationBar(this.shieldDurationProgress);
+            this.uiHandler.updateShieldDurationRemainCounter(this.shieldDurationCurrent);
+            this.uiHandler.updateShieldCumulationCounter(this.shieldCumulativeBonusApples);
+            this.uiHandler.toggleShieldPausedIndicator(this.isShieldPaused);
+            this.uiHandler.showShieldDurationPopup();
+        } else {
+            this.shield.visible = false;
+            this.uiHandler.hideShieldDurationPopup();
+        }
+    }
+
+    updateTreeTexture() {
+        if (!this.tree) {
+            return;
+        }
+
+        if (!this.isTreeActive) {
+            this.tree.setTexture('weak-sapling');
+            return;
+        }
+
+        const effectiveAge = (this.isTreePaused && this.treePausedAtAge != null)
+            ? this.treePausedAtAge
+            : this.age;
+        const yearsPassed = Math.max(0, effectiveAge - this.ageTreeActivation);
+        if (yearsPassed >= 30) {
+            this.tree.setTexture('strong-tree');
+        } else if (yearsPassed >= 18) {
+            this.tree.setTexture('growing-sapling-2');
+        } else if (yearsPassed >= 7) {
+            this.tree.setTexture('growing-sapling-1');
+        } else {
+            this.tree.setTexture('weak-sapling');
+        }
+    }
+
+    showContinuePopup(savedGame) {
+        const savedAt = savedGame.savedAt
+            ? new Date(savedGame.savedAt).toLocaleString('ru-RU')
+            : '';
+
+        const continuePopup = {
+            title: "С возвращением!",
+            subtitle: "Прогресс восстановлен",
+            description:
+                `Вы продолжаете с ${this.age} лет.\n` +
+                `Накоплено: ${this.apples} яблок` +
+                (savedAt ? `\nСохранено: ${savedAt}` : ''),
+
+            eventIcon: this.cache.text.get("start-game-icon"),
+
+            primaryButtonText: "Продолжить",
+            secondaryButtonText: "Начать заново",
+
+            onPrimaryClick: () => {
+                // Состояние уже восстановлено в applySaveData()
+            },
+
+            onSecondaryClick: () => {
+                this.clearSavedGame();
+                window.location.reload();
+            }
+        };
+
+        this.uiHandler.showPopup(continuePopup);
+    }
+
     endGame() {
-        this.toggleShield(false, true);
-        this.showEndGamePopup();
+        if (this.isGameOver) {
+            return;
+        }
+        this.isGameOver = true;
+
+        // Игра завершена — сохранение больше не нужно
+        this.clearSavedGame();
+
+        // Останавливаем автоматическое взросление и клики
+        if (this.ageTimer) {
+            this.ageTimer.remove(false);
+            this.ageTimer = null;
+        }
+        if (this.treeContainer) {
+            this.treeContainer.disableInteractive();
+        }
+
+        // Закрываем активные программы и зачисляем итоговые выплаты
+        if (this.isShieldActive) {
+            this.finalShieldPayout = this.toggleShield(false, true);
+        }
+
+        this.finalDnpsPayout = Math.max(0, Math.round(this.dnpsAccumulatedApples));
+        if (this.finalDnpsPayout > 0) {
+            this.updateApples(this.apples + this.finalDnpsPayout, this.scale.width - 75, 0, false);
+            this.dnpsAccumulatedApples = 0;
+        }
+
+        // Финальный экран открываем сразу под попап-итогами:
+        // даже если игрок закроет попап крестиком, итоги и CTA не потеряются
         if (window.UIHandler && window.UIHandler.showResultScreen) {
-            this.pauseGame();
             window.UIHandler.showResultScreen(this.apples);
         }
+
+        this.showEndGamePopup();
+        this.pauseGame();
     }
 
 
 
     // Событие клика на дерево ДНПС
     onTreeClicked(pointer) {
+        if (this.isGameOver) {
+            return;
+        }
+
         this.tree.setScale(1);
         this.tree.setY(0);
         this.tweens.killTweensOf(this.tree);
 
         this.addAgeLevelProgress(this.ageLevelGainOnTap);
+
+        // Клик мог завершить игру — тогда бонус за клик уже не начисляем
+        if (this.isGameOver) {
+            return;
+        }
+
         this.updateApples(this.apples + this.applesGainOnTap, pointer.x, pointer.y - 75);
         
         // Анимация уменьшения/увеличения при клике
@@ -255,7 +534,8 @@ class MainScene extends Phaser.Scene {
     }
 
     // Обновить счет игрока (кол-во яблок)
-    updateApples(newApples, effectX = 0, effectY = 0) {
+    // applyIncomeTax = false для страховых выплат и накоплений ДНПС (они не облагаются налогом)
+    updateApples(newApples, effectX = 0, effectY = 0, applyIncomeTax = true) {
         let appleDiff = newApples - this.apples;
         if (appleDiff === 0)
             return;
@@ -266,10 +546,14 @@ class MainScene extends Phaser.Scene {
             effectColor = '#c2482a';
         }
 
-        if (appleDiff > 0) {
-            appleDiff = appleDiff - Math.floor(appleDiff * this.incomeTax) + 
-                Math.floor(this.treeFertilizingCostPerLevel * (this.isTreeActive ? this.incomeTax : 0)) + 
+        if (appleDiff > 0 && applyIncomeTax) {
+            const tax = Math.floor(appleDiff * this.incomeTax);
+            const taxDeduction =
+                Math.floor(this.treeFertilizingCostPerLevel * (this.isTreeActive && !this.isTreePaused ? this.incomeTax : 0)) +
                 Math.floor(this.shieldCostPerLevel * (this.isShieldActive && !this.isShieldPaused ? this.incomeTax : 0));
+
+            // Вычет уменьшает налог, но не может вернуть больше, чем было удержано
+            appleDiff = appleDiff - tax + Math.min(tax, taxDeduction);
         }
         this.apples += appleDiff;
         this.uiHandler.updateApplesCount(this.apples);
@@ -311,19 +595,38 @@ class MainScene extends Phaser.Scene {
 
     // Добавить прогресс уровня (возраста)
     addAgeLevelProgress(deltaProgress = 0.0) {
+        if (this.isGameOver) {
+            return;
+        }
+
         this.ageLevelProgress += deltaProgress;
 
         if (this.ageLevelProgress >= 100) {
+            // Не теряем «переполнение» прогресса при клике
+            const overflow = this.ageLevelProgress - 100;
+            this.ageLevelProgress = 0;
             this.ageLevelUp();
+
+            if (this.isGameOver) {
+                return;
+            }
+            if (overflow > 0) {
+                this.addAgeLevelProgress(overflow);
+            } else {
+                this.uiHandler.updatePlayerAgeBar(0);
+            }
             return;
         }
-        else {
-            this.uiHandler.updatePlayerAgeBar(this.ageLevelProgress);
-        }
+
+        this.uiHandler.updatePlayerAgeBar(this.ageLevelProgress);
     }
 
     // Поднять уровень (возраст)
     ageLevelUp() {
+        if (this.isGameOver) {
+            return;
+        }
+
         this.updateAge(this.age + 1);
         this.updateApples(this.apples + this.ageLevelUpBonusApples, 75, 0);
         this.ageLevelProgress = 0.0;
@@ -395,17 +698,11 @@ class MainScene extends Phaser.Scene {
 
         if (this.isTreeActive) {
             this.executeDnpsContribution();
-
-            // Смена текстур дерева (относительно года активации)
-            const yearsPassed = this.age - this.ageTreeActivation;
-            if (yearsPassed === 7) {
-                this.tree.setTexture('growing-sapling-1');
-            } else if (yearsPassed === 18) {
-                this.tree.setTexture('growing-sapling-2');
-            } else if (yearsPassed === 30) {
-                this.tree.setTexture('strong-tree');
-            }
         }
+        this.updateTreeTexture();
+
+        // Сохраняем прогресс после каждого прожитого года
+        this.saveGame();
     }
 
 
@@ -436,70 +733,98 @@ class MainScene extends Phaser.Scene {
         this.isShieldPaused = isPaused;
     }
 
-    // Активировать щит НСЖ
+    // Активировать / завершить щит НСЖ. Возвращает сумму выплаты при завершении.
     toggleShield(isActive, isEarlyExit = false) {
         if (isActive === this.isShieldActive)
-            return;
+            return 0;
 
         if (isActive) {
             this.shieldDurationProgress = 100.0;
             this.shieldDurationCurrent = this.shieldDuration;
             this.shieldCumulativeBonusApples = 0;
+            this.shieldInterestApples = 0;
             this.toggleShieldPause(false);
+
+            this.isShieldActive = true;
+            this.shield.visible = true;
 
             this.uiHandler.updateShieldDurationBar(this.shieldDurationProgress);
             this.uiHandler.updateShieldDurationRemainCounter(this.shieldDurationCurrent);
             this.uiHandler.updateShieldCumulationCounter(this.shieldCumulativeBonusApples);
             
             this.showShieldDurationPopup();
-        }
-        else {
-            let principal = this.shieldCumulativeBonusApples * (1 - this.shieldDurationProgress / 100);
-            let interest = this.shieldInterestApples;
-
-            if (isEarlyExit) {
-                principal *= 0.5;
-                interest *= 0.5;
-            }
-
-            this.showShieldCompletionPopup(principal, interest, isEarlyExit);
-            this.hideShieldDurationPopup();
+            return 0;
         }
 
-        this.isShieldActive = isActive;
-        this.shield.visible = isActive;
+        let principal = Math.max(0, Math.round(
+            this.shieldCumulativeBonusApples * (1 - this.shieldDurationProgress / 100)
+        ));
+        let interest = Math.max(0, Math.round(this.shieldInterestApples));
+
+        if (isEarlyExit) {
+            // Досрочное расторжение: выкупная сумма меньше взносов
+            principal = Math.round(principal * 0.5);
+            interest = Math.round(interest * 0.5);
+        }
+
+        const totalPayout = principal + interest;
+
+        this.isShieldActive = false;
+        this.shield.visible = false;
+        this.shieldDurationCurrent = 0;
+        this.shieldDurationProgress = 0;
+        this.toggleShieldPause(false);
+        this.hideShieldDurationPopup();
+
+        // Выплата зачисляется сразу, чтобы её нельзя было потерять при закрытии попапа
+        if (totalPayout > 0) {
+            this.updateApples(this.apples + totalPayout, this.scale.width - 75, 0, false);
+        }
+
+        this.shieldCumulativeBonusApples = 0;
+        this.shieldInterestApples = 0;
+        this.uiHandler.updateShieldDurationBar(0);
+        this.uiHandler.updateShieldDurationRemainCounter(0);
+        this.uiHandler.updateShieldCumulationCounter(0);
+
+        this.showShieldCompletionPopup(principal, interest, isEarlyExit);
+        return totalPayout;
     }
 
     // Уменьшить длительность щита НСЖ
     decreaseShieldDurationOnLevelUp() {
-        if (this.apples >= this.shieldCostPerLevel && !this.isShieldPaused) {
-            this.updateApples(this.apples - this.shieldCostPerLevel, this.scale.width - 75, 0);
-            this.shieldCumulativeBonusApples += this.shieldCostPerLevel;
-            this.uiHandler.updateShieldCumulationCounter(this.shieldCumulativeBonusApples);
-            
-            const accruedInterest = Math.round(this.shieldCumulativeBonusApples * this.shieldInterestRate);
-            this.shieldInterestApples += accruedInterest;
-        } 
-        else if (this.isShieldPaused) {
-            const pausedInterest = Math.round(this.shieldCumulativeBonusApples * this.shieldPausedInterestRate);
-            this.shieldInterestApples += pausedInterest;
-        }
-        else {
-            this.showShieldPausePopup(true)
-            return;
-        }
-
+        // Сначала проходит очередной год действия программы
         this.shieldDurationCurrent -= 1;
-        this.shieldDurationProgress = this.shieldDurationCurrent / this.shieldDuration * 100;
-        
+        this.shieldDurationProgress = Math.max(
+            0,
+            this.shieldDurationCurrent / this.shieldDuration * 100
+        );
+
+        // Проценты за прошедший год начисляются на уже накопленный капитал
+        const annualRate = this.isShieldPaused
+            ? this.shieldPausedInterestRate
+            : this.shieldInterestRate;
+        this.shieldInterestApples += Math.round(this.shieldCumulativeBonusApples * annualRate);
+
         if (this.shieldDurationCurrent <= 0) {
             this.toggleShield(false);
             return;
         }
-        else {
-            this.uiHandler.updateShieldDurationBar(this.shieldDurationProgress);
-            this.uiHandler.updateShieldDurationRemainCounter(this.shieldDurationCurrent);
+
+        // Взнос за новый год (при активной защите)
+        if (!this.isShieldPaused) {
+            if (this.apples >= this.shieldCostPerLevel) {
+                this.updateApples(this.apples - this.shieldCostPerLevel, this.scale.width - 75, 0);
+                this.shieldCumulativeBonusApples += this.shieldCostPerLevel;
+                this.uiHandler.updateShieldCumulationCounter(this.shieldCumulativeBonusApples);
+            }
+            else {
+                this.showShieldPausePopup();
+            }
         }
+
+        this.uiHandler.updateShieldDurationBar(this.shieldDurationProgress);
+        this.uiHandler.updateShieldDurationRemainCounter(this.shieldDurationCurrent);
     }
 
 
@@ -512,7 +837,9 @@ class MainScene extends Phaser.Scene {
             title: "Щит НСЖ",
             subtitle: "НСЖ (Накопительное страхование жизни)",
             description:
-                "Работает как 2 в 1: защищает капитал при негативных событиях и гарантированно возвращает накопления с приростом в конце срока. Выберите комфортный размер взноса за год.",
+                "Работает как 2 в 1: защищает капитал при негативных событиях и гарантированно возвращает накопления с приростом в конце срока. " +
+                "Выберите комфортный размер взноса за год. Помните: при досрочном расторжении выплата будет меньше суммы взносов, " +
+                "а полученный налоговый вычет придётся вернуть государству.",
 
             eventIcon: this.cache.text.get("shield-activation-icon"),
 
@@ -549,7 +876,14 @@ class MainScene extends Phaser.Scene {
 
                 if (this.apples >= finalCost) {
                     this.shieldCostPerLevel = finalCost;
+
+                    // Первый годовой взнос списывается при активации
+                    this.updateApples(this.apples - finalCost, this.scale.width - 75, 0);
                     this.toggleShield(true);
+
+                    this.shieldCumulativeBonusApples = finalCost;
+                    this.uiHandler.updateShieldCumulationCounter(this.shieldCumulativeBonusApples);
+                    this.saveGame();
                 } else {
                     alert("Недостаточно яблок для активации щита НСЖ!");
                 }
@@ -568,7 +902,8 @@ class MainScene extends Phaser.Scene {
             title: "Настройка взноса НСЖ",
             subtitle: "Накопительное страхование жизни",
             description:
-                "Измените сумму регулярного взноса за год. Чем выше взнос, тем крупнее итоговая выплата с процентами по окончании срока программы.",
+                "Измените сумму регулярного взноса за год. Чем выше взнос, тем крупнее итоговая выплата с процентами по окончании срока программы. " +
+                "При досрочном расторжении выплата будет меньше суммы взносов.",
 
             eventIcon: this.cache.text.get("shield-upgrade-icon"),
 
@@ -605,6 +940,7 @@ class MainScene extends Phaser.Scene {
 
                 if (this.apples >= finalCost) {
                     this.shieldCostPerLevel = finalCost;
+                    this.saveGame();
                 } else {
                     alert("Недостаточно яблок для выбранного размера взноса НСЖ!");
                 }
@@ -612,6 +948,33 @@ class MainScene extends Phaser.Scene {
         };
 
         this.uiHandler.showPopup(popupShieldUpgrade);
+    }
+
+    // Попап возобновления приостановленного щита НСЖ
+    showShieldResumePopup() {
+        const nextCost = Math.min(Math.max(this.shieldCostPerLevel || 100, this.shieldMinCost), this.shieldMaxCost);
+
+        const popupShieldResume = {
+            title: "Защита приостановлена",
+            subtitle: "Щит НСЖ",
+            description:
+                `Взносов не хватило на продление, поэтому защита от кризисов приостановлена. ` +
+                `Накопления не сгорают и продолжают расти по ставке ${Math.round(this.shieldPausedInterestRate * 100)}% годовых. ` +
+                `Возобновите программу, чтобы вернуть полную защиту и ставку ${Math.round(this.shieldInterestRate * 100)}% годовых. ` +
+                `Следующий взнос — ${nextCost} яблок.`,
+
+            eventIcon: this.cache.text.get("shield-activation-icon"),
+
+            primaryButtonText: "Возобновить защиту",
+            secondaryButtonText: "Оставить на паузе",
+
+            onPrimaryClick: () => {
+                this.toggleShieldPause(false);
+                this.saveGame();
+            }
+        };
+
+        this.uiHandler.showPopup(popupShieldResume);
     }
 
     // Попап по истечении срока действия щита НСЖ
@@ -628,10 +991,16 @@ class MainScene extends Phaser.Scene {
             ? "Итоговый расчёт накоплений"
             : "Программа НСЖ выполнила свои обязательства";
 
-        const descriptionText =
+        let descriptionText =
             `Накоплено взносами: ${principal} яблок\n` +
             `Начислено процентов: +${interest} яблок\n` +
-            `Итоговая выплата: ${totalPayout} яблок`;
+            `Итоговая выплата: ${totalPayout} яблок (уже зачислена на счёт)`;
+
+        if (isEarlyExit) {
+            descriptionText +=
+                `\n\nДосрочное расторжение: выкупная сумма меньше суммы взносов. ` +
+                `Полученный налоговый вычет при досрочном расторжении также пришлось бы вернуть государству.`;
+        }
 
         const completionPopup = {
             title: titleText,
@@ -640,13 +1009,11 @@ class MainScene extends Phaser.Scene {
 
             eventIcon: this.cache.text.get("shield-upgrade-icon"),
 
-            primaryButtonText: "Забрать выплату",
+            primaryButtonText: "Понятно",
             primaryButtonIcon: this.cache.text.get("apple-icon"),
 
             onPrimaryClick: () => {
-                this.updateApples(this.apples + totalPayout, this.scale.width - 75, 0);
-                this.shieldCumulativeBonusApples = 0;
-                this.shieldInterestApples = 0;
+                // Выплата уже зачислена в toggleShield()
             }
         };
 
@@ -663,12 +1030,17 @@ class MainScene extends Phaser.Scene {
 
         let currentCost = calcContribution(selectedPercent);
         const canAfford = this.apples >= currentCost;
+        const isPaused = this.isTreePaused;
 
         const dnpsUpgradePopup = {
-            title: "Настройка взноса ДНПС",
-            subtitle: "Добровольное накопительное пенсионное страхование",
-            description:
-                "Выберите долю взноса (от 1% до 10%), которая будет направляться на взнос по программе ДНПС. Чем выше доля, тем быстрее растёт капитал, но меньше свободных яблок остаётся на руках.",
+            title: isPaused ? "Возобновление ДНПС" : "Настройка взноса ДНПС",
+            subtitle: "Добровольное страхование дополнительной накопительной пенсии",
+            description: isPaused
+                ? `Взносы по программе приостановлены, поэтому сложный процент сейчас не начисляется. ` +
+                  `Выберите долю взноса и возобновите накопления, чтобы вернуть рост капитала (около ${Math.round(this.dnpsInterestRate * 100)}% годовых).`
+                : `Выберите долю взноса (от 1% до 10%), которая будет направляться на взнос по программе ДНПС. ` +
+                  `Накопления ежегодно прирастают примерно на ${Math.round(this.dnpsInterestRate * 100)}% за счёт сложного процента. ` +
+                  `Чем выше доля, тем быстрее растёт капитал, но меньше свободных яблок остаётся на руках.`,
 
             eventIcon: this.cache.text.get("fertilizer-icon"),
 
@@ -688,7 +1060,9 @@ class MainScene extends Phaser.Scene {
                     const affordableNow = this.apples >= currentCost;
 
                     if (primaryBtnText) {
-                        primaryBtnText.innerText = `Удобрять за ${currentCost}`;
+                        primaryBtnText.innerText = isPaused
+                            ? `Возобновить с взносом ${currentCost}`
+                            : `Удобрять за ${currentCost}`;
                     }
                     if (primaryBtn) {
                         primaryBtn.classList.toggle("disabled", !affordableNow);
@@ -696,7 +1070,7 @@ class MainScene extends Phaser.Scene {
                 }
             },
 
-            primaryButtonText: `Удобрять за ${currentCost}`,
+            primaryButtonText: isPaused ? `Возобновить накопления` : `Удобрять за ${currentCost}`,
             primaryButtonIcon: this.cache.text.get("apple-icon"),
             primaryButtonIsActive: canAfford,
             secondaryButtonText: "Отмена",
@@ -708,6 +1082,17 @@ class MainScene extends Phaser.Scene {
                 if (this.apples >= finalCost) {
                     this.dnpsContributionPercent = finalPercent;
                     this.treeFertilizingCostPerLevel = finalCost;
+                    if (isPaused) {
+                        // Годы паузы не должны засчитываться в рост дерева
+                        if (this.treePausedAtAge != null) {
+                            this.ageTreeActivation += Math.max(0, this.age - this.treePausedAtAge);
+                        }
+                        this.treePausedAtAge = null;
+                        this.isTreePaused = false;
+                        if (this.tree) this.tree.setAlpha(1);
+                        this.updateTreeTexture();
+                    }
+                    this.saveGame();
                 } else {
                     alert("Недостаточно яблок для выбранного размера взноса по ДНПС!");
                 }
@@ -723,17 +1108,27 @@ class MainScene extends Phaser.Scene {
 
 
     executeDnpsContribution() {
-        let totalContribution = this.treeFertilizingCostPerLevel;
-        totalContribution += this.isShieldActive ? this.shieldCostPerLevel : 0;
-
-        if (this.apples >= totalContribution) {
-            this.updateApples(this.apples - this.treeFertilizingCostPerLevel, this.scale.width - 75, 0);
-            this.dnpsContributionCount += 1;
-            this.dnpsAccumulatedApples += this.treeFertilizingCostPerLevel;
-        } 
-        else if (this.apples >= this.treeFertilizingCostPerLevel && !this.isShieldPaused) {
-            this.showShieldPausePopup(true);
+        if (!this.isTreeActive || this.isTreePaused) {
+            return;
         }
+
+        const cost = this.treeFertilizingCostPerLevel;
+        if (cost <= 0) {
+            return;
+        }
+
+        // Проценты начисляются на уже накопленный капитал (сложный процент)
+        this.dnpsAccumulatedApples = Math.round(
+            this.dnpsAccumulatedApples * (1 + this.dnpsInterestRate)
+        );
+
+        if (this.apples >= cost) {
+            this.updateApples(this.apples - cost, this.scale.width - 75, 0);
+            this.dnpsContributionCount += 1;
+            this.dnpsContributedApples += cost;
+            this.dnpsAccumulatedApples += cost;
+        }
+        // Если яблок не хватило, взнос пропускается, но накопления продолжают работать
     }
 
     // Попап для активации дерева ДНПС (Миф №3 — ранний старт / взносы 1%–3%)
@@ -749,9 +1144,11 @@ class MainScene extends Phaser.Scene {
 
         const dnpsPopup = {
             title: "Первый шаг к капиталу",
-            subtitle: "ДНПС (Добровольное накопительное пенсионное страхование)",
+            subtitle: "ДНПС — добровольное страхование дополнительной накопительной пенсии",
             description:
-                "Выберите долю взноса (от 1% до 10%). Регулярные отчисления и сложный процент со временем превращают ранние взносы в заметный капитал к зрелому возрасту.",
+                `Выберите долю взноса (от 1% до 10%). Регулярные отчисления и сложный процент ` +
+                `(около ${Math.round(this.dnpsInterestRate * 100)}% годовых) со временем превращают ранние взносы ` +
+                `в заметный капитал к зрелому возрасту.`,
 
             eventIcon: this.cache.text.get("fertilizer-icon"),
 
@@ -791,8 +1188,13 @@ class MainScene extends Phaser.Scene {
                 if (this.apples >= finalCost) {
                     this.dnpsContributionPercent = finalPercent;
                     this.isTreeActive = true;
+                    this.isTreePaused = false;
+                    this.treePausedAtAge = null;
                     this.ageTreeActivation = this.age;
                     this.treeFertilizingCostPerLevel = finalCost;
+                    this.updateTreeTexture();
+                    if (this.tree) this.tree.setAlpha(1);
+                    this.saveGame();
                 } else {
                     alert("Недостаточно яблок для первого взноса по ДНПС!");
                 }
@@ -808,7 +1210,7 @@ class MainScene extends Phaser.Scene {
 
     // Информационный попап о налоговом вычете при взносах
     showTaxDeductionInfoPopup() {
-        const hasActivePrograms = this.isTreeActive || (this.isShieldActive && !this.isShieldPaused);
+        const hasActivePrograms = (this.isTreeActive && !this.isTreePaused) || (this.isShieldActive && !this.isShieldPaused);
 
         const descriptionText = hasActivePrograms
             ? "Налоговый вычет уже учитывается при ваших взносах по программам: часть налога возвращается в счёт отчислений, снижая реальную нагрузку на бюджет. Дополнительных бонусов сверху нет — льгота работает в рамках самих взносов."
@@ -840,6 +1242,7 @@ class MainScene extends Phaser.Scene {
         let subtitle = "";
         let iconKey = "";
         let type = Math.floor(Math.random() * 2);
+        const compensatedPercent = Math.round(this.shieldInsurancePayoutPercent * 100);
 
         if (this.isShieldActive) {
             actualLoss = Math.floor(baseLoss * (1 - this.shieldInsurancePayoutPercent));
@@ -851,9 +1254,9 @@ class MainScene extends Phaser.Scene {
             iconKey = "tornado-icon";
             
             if (this.isShieldActive) {
-                description = `Торнадо попытался разорвать ваши яблоки, но щит НСЖ спас ${this.shieldInsurancePayoutPercent * 100}% урожая.\n(-${actualLoss} яблок)`;
+                description = `Торнадо уничтожил бы половину запасов яблок, но щит НСЖ компенсировал ${compensatedPercent}% убытков.`;
             } else {
-                description = `Торнадо разорвал ваши запасы! Без защиты НСЖ вы несете полные потери.\n(-${actualLoss} яблок)`;
+                description = `Торнадо уничтожил половину ваших запасов! С щитом НСЖ потери были бы на ${compensatedPercent}% меньше.`;
             }
         } else if (type === 1) {
             title = "Предупреждение!";
@@ -861,13 +1264,19 @@ class MainScene extends Phaser.Scene {
             iconKey = "torn-bag-icon";
 
             if (this.isShieldActive) {
-                description = `Некоторые запасы ваших яблок были испорчены, но щит НСЖ спас ${this.shieldInsurancePayoutPercent * 100}% урожая.\n(-${actualLoss} яблок)`;
+                description = `Засуха испортила часть запасов яблок, но щит НСЖ компенсировал ${compensatedPercent}% убытков.`;
             } else {
-                description = `Засуха испортила ваши запасы яблок! Без защиты НСЖ вы потеряли весь урожай этого сезона.\n(-${actualLoss} яблок)`;
+                description = `Засуха уничтожила половину ваших запасов яблок! С щитом НСЖ потери были бы на ${compensatedPercent}% меньше.`;
             }
         }
 
-        this.updateApples(this.apples - actualLoss, this.scale.width - 75, 0);
+        description += actualLoss > 0
+            ? `\n(-${actualLoss} яблок)`
+            : "\nПотерь нет — свободных яблок на счете не было.";
+
+        if (actualLoss > 0) {
+            this.updateApples(this.apples - actualLoss, this.scale.width - 75, 0);
+        }
 
         let crisisPopup = {
             title: title,
@@ -890,81 +1299,75 @@ class MainScene extends Phaser.Scene {
         let midGamePopup = {
             title: "Середина пути - не время расслабляться!",
             subtitle: `Вы достигли ${this.age} года!`,
-            description: "Кажется, что до финиша еще далеко и можно сделать паузу в накоплениях ДНПС. Но именно сейчас закладывается фундамент вашего будущего капитала - останавливаться нельзя!",
+            description: "Кажется, что до финиша еще далеко и можно сделать паузу в накоплениях ДНПС. Но именно сейчас закладывается фундамент вашего будущего капитала — останавливаться нельзя! Если приостановить взносы, сложный процент перестанет работать на ваш капитал.",
             
             eventIcon: this.cache.text.get("tree-icon"),
             
             primaryButtonText: "Продолжить вклады",
-            secondaryButtonText: "Сделать паузу",
+            secondaryButtonText: "Приостановить взносы",
             
             onPrimaryClick: () => {
                 // Игрок делает правильный финансовый выбор:
                 // ДНПС остается активным, сложный процент продолжит работать на полную мощность
+                this.saveGame();
             },
 
             onSecondaryClick: () => {
-                // Игрок поддается мифу и делает паузу:
-                // Приостанавливаем активный рост ДНПС
-                this.isTreeActive = false;
+                // Игрок поддается мифу и приостанавливает взносы:
+                // накопления замирают, сложный процент больше не начисляется
+                this.isTreePaused = true;
+                this.treePausedAtAge = this.age;
+                if (this.tree) this.tree.setAlpha(0.5);
+                this.saveGame();
             }
         };
 
         this.uiHandler.showPopup(midGamePopup);
     }
 
-    // Попап приостановки программы НСЖ
-    showShieldPausePopup(isInsufficientFunds = false) {
-        let titleText = "Приостановка щита";
-        let subtitleText = "Приостановка программы НСЖ";
-        let descriptionText =
-            "Если приостановить программу НСЖ сейчас, активная защита щита перестанет действовать — от кризисов он больше не спасёт. Зато накопления не сгорают: на них продолжит капать процент, а вся сумма с процентами будет выплачена после окончания изначально заданного срока.";
-
-        let primaryText = "Оставить защиту";
-        let secondaryText = "Приостановить программу";
-
-        if (isInsufficientFunds) {
-            subtitleText = "Недостаточно яблок для продления";
-            descriptionText =
-                "Яблок не хватило на продление щита, поэтому активная защита отключается. Но программа не сгорает с потерями: процент на накопления продолжит капать, а итоговая выплата с процентами придёт в изначально установленный срок.";
-
-            primaryText = "Понятно";
-            secondaryText = null;
-        }
+    // Попап приостановки программы НСЖ из-за нехватки взноса
+    showShieldPausePopup() {
+        // Защита отключается сразу: следующий взнос оплатить не удалось
+        this.toggleShieldPause(true);
 
         const pausePopup = {
-            title: titleText,
-            subtitle: subtitleText,
-            description: descriptionText,
+            title: "Приостановка щита",
+            subtitle: "Недостаточно яблок для продления",
+            description:
+                "Яблок не хватило на очередной взнос, поэтому активная защита отключается — от кризисов щит больше не спасёт. " +
+                "Но программа не сгорает с потерями: накопления продолжают расти по сниженной ставке, а итоговая выплата придёт в изначально установленный срок. " +
+                "Возобновить защиту можно кнопкой щита.",
 
             eventIcon: this.cache.text.get("shield-activation-icon"),
 
-            primaryButtonText: primaryText,
-            secondaryButtonText: secondaryText,
+            primaryButtonText: "Понятно",
 
             onPrimaryClick: () => {
-                
+
             },
         };
 
-        this.toggleShieldPause(true);
         this.uiHandler.showPopup(pausePopup);
     }
 
     // Попап кризисного события: Яблочная инфляция (Миф №1)
     showInflationCrisisPopup() {
-        const inflationLoss = Math.floor(this.apples * 0.5); // Ущерб от инфляции по макету
-        
-        // Инфляция бьет по свободным яблокам на балансе игрока, 
-        // но средства в ДНПС или под щитом НСЖ защищены индексацией.
-        // Если свободных яблок меньше, списываем сколько есть (до 0).
-        if (this.apples > 0) {
+        // Инфляция обесценивает только свободные яблоки на балансе.
+        // Средства в ДНПС и НСЖ защищены доходностью программ.
+        const inflationLoss = Math.min(this.apples, Math.floor(this.apples * 0.5));
+
+        if (inflationLoss > 0) {
             this.updateApples(this.apples - inflationLoss, this.scale.width - 75, 0);
         }
 
-        let inflationPopup = {
+        const descriptionText = inflationLoss > 0
+            ? `Часть ваших яблок на счете обесценилась (-${inflationLoss} яблок). Яблоки, вложенные в дерево ДНПС и щит НСЖ, не были тронуты — они защищены доходностью программ.`
+            : "Инфляция обесценивает наличные, но свободных яблок на счете не было. Яблоки, вложенные в дерево ДНПС и щит НСЖ, не пострадали — они защищены доходностью программ.";
+
+        const inflationPopup = {
             title: "Предупреждение!",
             subtitle: "Яблочная инфляция!",
-            description: `Часть ваших яблок на счете засохла (-${inflationLoss} яблок). Яблоки вложенные в дерево ДНПС и щит НСЖ не были тронуты, так как защищены индексацией/процентом.`,
+            description: descriptionText,
             
             eventIcon: this.cache.text.get("torn-bag-icon"),
             
@@ -999,7 +1402,9 @@ class MainScene extends Phaser.Scene {
 
     // Экран окончания игры
     showEndGamePopup() {
-        const dnpsSaved = Math.max(0, Math.round(this.dnpsAccumulatedApples || 0));
+        const dnpsPayout = Math.max(0, Math.round(this.finalDnpsPayout || 0));
+        const dnpsContributed = Math.max(0, Math.round(this.dnpsContributedApples || 0));
+        const dnpsGrowth = Math.max(0, dnpsPayout - dnpsContributed);
 
         let finalRating = "Отличный результат!";
         if (this.apples < 1000) {
@@ -1008,15 +1413,20 @@ class MainScene extends Phaser.Scene {
             finalRating = "Великолепно! Вы настоящий мастер финансового планирования!";
         }
 
-        const dnpsSummaryLine = this.dnpsContributionCount > 0 || dnpsSaved > 0
-            ? `Накоплено с помощью ДНПС: ${dnpsSaved} яблок (взносов: ${this.dnpsContributionCount})`
+        const shieldSummaryLine = this.finalShieldPayout > 0
+            ? `Выплата по щиту НСЖ: ${Math.round(this.finalShieldPayout)} яблок\n`
+            : "";
+
+        const dnpsSummaryLine = this.dnpsContributionCount > 0 || dnpsPayout > 0
+            ? `Выплата по ДНПС: ${dnpsPayout} яблок (взносов: ${this.dnpsContributionCount}, процентный доход: ${dnpsGrowth})`
             : "Взносы по программе ДНПС не совершались.";
 
-        let victoryPopup = {
+        const victoryPopup = {
             title: "Игра завершена!",
             subtitle: `Вы достигли возраста ${this.ageMax} лет!`,
             description:
-                `Ваш итоговый капитал составил: ${this.apples} яблок.\n` +
+                `Ваш итоговый капитал составил: ${this.apples} яблок\n(включая выплаты по программам).\n` +
+                `${shieldSummaryLine}` +
                 `${dnpsSummaryLine}\n\n` +
                 `${finalRating}`,
             
@@ -1025,7 +1435,9 @@ class MainScene extends Phaser.Scene {
             primaryButtonText: "К результатам",
             
             onPrimaryClick: () => {
-
+                if (window.UIHandler && window.UIHandler.showResultScreen) {
+                    window.UIHandler.showResultScreen(this.apples);
+                }
             }
         };
 

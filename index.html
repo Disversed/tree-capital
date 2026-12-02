@@ -4,11 +4,8 @@
     <meta charset="UTF-8">
     <title>Stravita Game</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" type="image/svg+xml" href="./assets/logo/STRAVITA_Logo_CMYK_vertical.svg">
     <link rel="stylesheet" href="./styles/game_controls.css">
-
-    <!-- Библиотека с документацией. Много весит. ЗАМЕНИТЬ В КОНЦЕ РАЗРАБОТКИ НА phaser.min.js!!! -->
-    <script src="https://cdn.jsdelivr.net/npm/phaser@4.2.1/dist/phaser.js"></script>
-    <!-- <script src="//cdn.jsdelivr.net/npm/phaser@4.2.1/dist/phaser.min.js"></script> -->
 
 </head>
 <body>
@@ -130,7 +127,7 @@
         <div class="popup-overlay" id="game-popup">
             <div class="popup-container">
                 <!-- Кнопка-крестик -->
-                <button class="close-popup-button" id="popup-close-btn">
+                <button class="close-popup-button" id="popup-close-btn" style="display: none;">
                     <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path d="M23.7321 1.875L12.8036 12.8036M12.8036 12.8036L1.875 23.7321M12.8036 12.8036L1.87503 1.875M12.8036 12.8036L23.7321 23.7321" stroke-width="3.75" stroke-linecap="round" stroke-linejoin="round" stroke="#B2B2B2"/>
                     </svg>
@@ -435,6 +432,7 @@
 
                 <div class="share-buttons">
                     <div class="share-buttons" id="share-buttons" style="margin-top:0"></div>
+                    <button class="blue-border-button text-btn" id="download-share-image-button">Скачать картинку</button>
                     <button class="blue-border-button text-btn" id="back-to-results-button">Вернуться к итогам</button>
                 </div>
             </div>
@@ -445,6 +443,8 @@
     </div>
 </div>
 
+<!-- Phaser 4.2.1, минифицированная локальная сборка (автономный пакет для iframe) -->
+<script src="./js/vendor/phaser.min.js"></script>
 <script src="./js/UIHandler.js"></script>
 <script src="./js/scenes/MainScene.js"></script>
 <script src="./js/main.js"></script>
